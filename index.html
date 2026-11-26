@@ -637,6 +637,19 @@ p,li,dd{text-wrap:pretty}
   .nl-cal{margin-left:0}
 }
 
+/* ----------------------------------------------------------- sfondo video della hero (la location) */
+.hero{isolation:isolate}
+.hero-bg{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:#000 url(video/poster-d.webp) 50% 40%/cover no-repeat}
+.hero-bg video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 40%;opacity:0;transition:opacity 1.8s ease;background:transparent}
+.hero-bg video.on{opacity:1}
+/* velo: scurisce dietro al logo per tenere leggibili scritte e menu, lascia vivere i bordi e sfuma nel nero verso la sezione successiva */
+.hero-bg::after{content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 52% 34% at 50% 40%,rgba(140,16,14,.22),transparent 72%),
+  radial-gradient(ellipse 46% 44% at 50% 40%,rgba(0,0,0,.40),rgba(0,0,0,0) 100%),
+  linear-gradient(180deg,rgba(0,0,0,.42) 0,rgba(0,0,0,.06) 34%,rgba(0,0,0,.18) 70%,#000 100%)}
+@media (max-width:820px) and (orientation:portrait){.hero-bg{background-image:url(video/poster-m.webp)}}
+.reduce .hero-bg video{display:none}
+
 </style>
 <script>document.documentElement.className+=' js';</script>
 </head>
@@ -698,6 +711,7 @@ p,li,dd{text-wrap:pretty}
 
 <!-- ======================================================== HERO -->
 <section class="hero" id="hero" aria-label="The Butchery">
+  <div class="hero-bg" id="hero-bg" aria-hidden="true" data-vd="video/location-d.mp4" data-vm="video/location-m.mp4"><video id="hero-vid" muted loop playsinline preload="none" disablepictureinpicture tabindex="-1"></video></div>
   <p class="kicker" data-reveal><i class="live" aria-hidden="true"></i>Trasmissione clandestina da Milano, dall'ex scannatoio di una macelleria</p>
   <h1 class="logo-wrap" data-reveal style="--d:.15s">
     <span class="logo-art" id="logo" role="img" aria-label="The Butchery">
@@ -2147,6 +2161,7 @@ p,li,dd{text-wrap:pretty}
   function applyFx() {
     root.classList.toggle('reduce', reduced);
     if (GL) GL.setReduced(reduced);
+    HeroVid.sync();
     if (!reduced && window.__logoFxKick) window.__logoFxKick();
     var b = $('#fx-btn'); if (b) { b.setAttribute('aria-pressed', reduced ? 'true' : 'false'); b.textContent = 'Effetti ridotti: ' + (reduced ? 'sì' : 'no'); }
   }
@@ -2404,7 +2419,7 @@ p,li,dd{text-wrap:pretty}
     }
     function enter(withAudio) {
       if (loaderDone) return; loaderDone = true; skipped = true;
-      sstore.set('bt.seen', '1'); if (GL) GL.start();
+      sstore.set('bt.seen', '1'); if (GL) GL.start(); HeroVid.start();
       if (withAudio) Sound.setOn(true); else if (store.get('bt.audio') === '1' && !Sound.isOn()) store.set('bt.audio', '0');
       if (!reduced) { el.classList.add('glitch-out'); if (GL) GL.glitch(1); Sound.glitch(); }
       setTimeout(function () {
@@ -2435,6 +2450,35 @@ p,li,dd{text-wrap:pretty}
       if (!skipped) { if (speed) await delay(250); showActions(); }
     })();
   }
+
+  /* ======================================================== SFONDO VIDEO (hero)
+     Un loop di 16 secondi (4 MB di dati al minuto, circa 0,7 MB in tutto), muto. Il caricamento parte mentre il loader e'
+     ancora a schermo; la riproduzione dopo l'ingresso. Si ferma fuori vista e a scheda nascosta. Con "Effetti ridotti",
+     risparmio dati o connessione lenta resta l'immagine fissa (il poster e' lo sfondo CSS: nessun salto). */
+  var HeroVid = (function () {
+    var box, v, entered = false, visible = true, ready = false;
+    function lite() { var c = navigator.connection || {}; return !!(c.saveData || /(^|-)2g$/.test(c.effectiveType || '')); }
+    function sync() {
+      if (!v || !ready) return;
+      if (reduced || !entered || !visible || document.hidden) { v.pause(); if (reduced) v.classList.remove('on'); return; }
+      var p = v.play(); if (p && p.catch) p.catch(function () { });
+    }
+    function load() {
+      if (ready || !v || lite()) return;
+      var mob = innerWidth <= 820 && innerHeight > innerWidth;
+      v.muted = true; v.defaultMuted = true; v.setAttribute('muted', '');
+      v.addEventListener('playing', function () { if (!reduced) v.classList.add('on'); });
+      v.preload = 'auto'; v.src = box.getAttribute(mob ? 'data-vm' : 'data-vd'); ready = true;
+      if ('IntersectionObserver' in window) new IntersectionObserver(function (es) { visible = es[es.length - 1].isIntersecting; sync(); }).observe(box);
+      document.addEventListener('visibilitychange', sync);
+      sync();
+    }
+    return {
+      init: function () { box = document.getElementById('hero-bg'); v = document.getElementById('hero-vid'); if (!v) return; if (!reduced) setTimeout(load, 250); },
+      start: function () { entered = true; if (!reduced) load(); sync(); },
+      sync: function () { if (v && !reduced && !ready) load(); sync(); }
+    };
+  })();
 
   /* ======================================================== MOTORE WEBGL */
   var hang = 40;
@@ -3288,7 +3332,7 @@ p,li,dd{text-wrap:pretty}
 
   /* ======================================================== AVVIO */
   function init() {
-    cloneImgs(); updateHang(); applyFx();
+    cloneImgs(); updateHang(); HeroVid.init(); applyFx();
     if (mq.addEventListener) mq.addEventListener('change', function (e) { if (!store.get('bt.fx')) { reduced = e.matches; applyFx(); } });
     if (location.protocol === 'file:') $$('a[hreflang]').forEach(function (a) { var h = a.getAttribute('href'); if (/\/$/.test(h)) a.setAttribute('href', h + 'index.html'); });
     renderFiles(); initBarcode(); initPlayer(); Seal.init(); initVault(); initArg(); initContact(); initNextLive(); initFooter(); initNav(); initScroll(); initFill(); initTape(); initCursor(); initLogoFx();
