@@ -672,6 +672,15 @@ p,li,dd{text-wrap:pretty}
 @keyframes scanT{to{transform:translate3d(0,90px,0)}}
 /* telefoni deboli: finche' la schermata d'ingresso copre tutto, il resto della pagina non anima nulla */
 .perf-lite body.is-loading #main *,.perf-lite body.is-loading #hdr *{animation-play-state:paused!important}
+
+/* pannello d'ingresso: le righe con esito restano su una sola riga (puntini che si adattano), le frasi vanno a capo solo tra una frase e l'altra, con rientro */
+.boot .l.row{display:flex;align-items:baseline;white-space:nowrap;word-break:normal}
+.boot .l.row .k,.boot .l.row .v{flex:none}
+.boot .l.row .dots{flex:1 1 0;min-width:1ch;margin:0 1ch 0 .5ch;overflow:hidden;visibility:hidden}
+.boot .l.row .dots::before{content:"................................................................................"}
+.boot .l.row.go .dots{visibility:visible}
+.boot .l.hang{padding-left:2ch;text-indent:-2ch;text-wrap:balance}
+@media (max-width:600px){.boot{font-size:clamp(10px,calc((100vw - 48px)/28),12px)}}
 </style>
 <script>document.documentElement.className+=' js';</script>
 </head>
@@ -2428,7 +2437,19 @@ p,li,dd{text-wrap:pretty}
       ['> permesso concesso. Sotto la tua responsabilità.', '', '']
     ];
     var bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<i></i>';
-    var els = lines.map(function (ln) { var d = document.createElement('div'); d.className = 'l'; boot.appendChild(d); return d; });
+    /* spazi non separabili dentro ogni frase: si va a capo solo tra una frase e l'altra */
+    function glue(t) { return t.split(' \u00b7 ').map(function (a) { return a.split('. ').map(function (b) { return b.replace(/ /g, '\u00a0'); }).join('. '); }).join(' \u00b7 '); }
+    var els = lines.map(function (ln) {
+      var d = document.createElement('div'), m = ln[1] ? /^(.*?)\s*\.{3,}\s*$/.exec(ln[0]) : null;
+      d.className = 'l';
+      if (m) {
+        ln[0] = m[1]; d.className += ' row';
+        d._k = document.createElement('span'); d._k.className = 'k';
+        var dt = document.createElement('span'); dt.className = 'dots'; dt.setAttribute('aria-hidden', 'true');
+        d.appendChild(d._k); d.appendChild(dt);
+      } else if (ln[0].indexOf('> ') === 0) { d.className += ' hang'; ln[0] = glue(ln[0]); }
+      boot.appendChild(d); return d;
+    });
     boot.appendChild(bar);
     var skipped = false;
     function finish() {
@@ -2460,11 +2481,12 @@ p,li,dd{text-wrap:pretty}
       var speed = seen || reduced ? 0 : 1;
       var total = lines.length;
       for (var i = 0; i < total && !skipped; i++) {
-        var d = els[i], ln = lines[i]; d.classList.add('on');
+        var d = els[i], ln = lines[i], tg = d._k || d; d.classList.add('on');
         if (speed) {
-          for (var c = 0; c < ln[0].length && !skipped; c++) { d.textContent = ln[0].slice(0, c + 1); if (c % 3 === 0) await delay(11); }
-        } else d.textContent = ln[0];
-        if (ln[1]) { var s = document.createElement('span'); s.className = ln[2]; s.textContent = ln[1]; d.appendChild(s); }
+          for (var c = 0; c < ln[0].length && !skipped; c++) { tg.textContent = ln[0].slice(0, c + 1); if (c % 3 === 0) await delay(11); }
+        } else tg.textContent = ln[0];
+        if (d._k) d.classList.add('go');
+        if (ln[1]) { var s = document.createElement('span'); s.className = ln[2] + (d._k ? ' v' : ''); s.textContent = ln[1]; d.appendChild(s); }
         bar.firstChild.style.width = Math.round((i + 1) / total * 100) + '%';
         if (i === 2) logo.classList.add('on');
         if (speed) await delay(ln[2] === 'bad' ? 380 : 140);
