@@ -666,6 +666,12 @@ p,li,dd{text-wrap:pretty}
 .nl-cal,.hs-word,#mail-a{position:relative}
 .nl-cal::before,.hs-word::before,#mail-a::before{content:"";position:absolute;inset:-14px -6px}
 #mail-a::before{inset:-22px -6px -14px}
+
+/* ingresso: le righe di scansione si muovono con una trasformazione (prima animavano background-position: ridisegno a ogni frame) */
+#loader::before{inset:-90px 0 0 0;background-position:0 0;animation:scanT 8s linear infinite;will-change:transform}
+@keyframes scanT{to{transform:translate3d(0,90px,0)}}
+/* telefoni deboli: finche' la schermata d'ingresso copre tutto, il resto della pagina non anima nulla */
+.perf-lite body.is-loading #main *,.perf-lite body.is-loading #hdr *{animation-play-state:paused!important}
 </style>
 <script>document.documentElement.className+=' js';</script>
 </head>
@@ -2003,9 +2009,15 @@ p,li,dd{text-wrap:pretty}
        Misura il tempo reale tra i frame (media mobile). Sotto ~43 fps scende di risoluzione in proporzione al ritardo
        (pochi passi, ogni ~1 s); se non migliora (monitor a 30 Hz, CPU al limite) torna indietro; se la macchina e'
        comunque troppo lenta anche al minimo, il WebGL si spegne e resta la versione statica: mai una pagina a scatti. */
-    var cnt = 0, ema = 16.7, lastRaf = 0, adaptAt = 0, prevEma = 0, fails = 0, slowN = 0, qGood = 1, govDone = false, QMIN = 0.42;
+    var cnt = 0, ema = 16.7, lastRaf = 0, adaptAt = 0, prevEma = 0, fails = 0, slowN = 0, qGood = 1, govDone = false, QMIN = 0.42, badStart = 0, warmT = 0;
     function bail(why) { E.running = false; E.bailed = why; if (opts.onError) opts.onError(new Error('perf:' + why)); }
     function govern(t) {
+      /* telefoni deboli (opts.fastBail): se gia' dopo ~12 frame si e' sotto ~19 fps, abbassare la risoluzione non serve e ogni passo
+         costa un ricampionamento a scatti: due misure a ~1 s di distanza (un picco di compilazione non basta) e si passa alla versione statica */
+      if (opts.fastBail && badStart < 2 && cnt > 12 && t > warmT && t - adaptAt >= 900) {
+        if (ema > 52) { if (++badStart >= 2) { govDone = true; bail('weak'); return; } adaptAt = t; return; }
+        if (badStart === 1 || cnt > 40) badStart = 2;   /* ripreso, o finestra di controllo finita: niente piu' uscita rapida */
+      }
       if (cnt <= (opts.govStart || 75) || t - adaptAt < 900 || ema <= 23) return;
       var cur = ema, gained = !prevEma || cur < prevEma * 0.93;
       if (gained) { fails = 0; qGood = E.quality; } else fails++;
@@ -2033,7 +2045,7 @@ p,li,dd{text-wrap:pretty}
     }
 
     E.start = function () {
-      if (E.running) return; E.running = true; lastT = performance.now(); lastRaf = lastT; ema = 16.7; cnt = 0; qGood = E.quality; requestAnimationFrame(loop);
+      if (E.running) return; E.running = true; lastT = performance.now(); lastRaf = lastT; ema = 16.7; cnt = 0; qGood = E.quality; warmT = lastT + 1200; requestAnimationFrame(loop);
     };
     E.stop = function () { E.running = false; };
     E.isRunning = function () { return E.running && !E.lost && !document.hidden; };
@@ -2534,6 +2546,7 @@ p,li,dd{text-wrap:pretty}
     box.appendChild(pre); box.appendChild(btn); document.body.appendChild(box);
     var gpu = '?';
     try { var g = GL && GL.gl, x = g && g.getExtension('WEBGL_debug_renderer_info'); if (x) gpu = g.getParameter(x.UNMASKED_RENDERER_WEBGL); } catch (e) { }
+    if (gpu === '?' && glProbe) gpu = glProbe;
     var frames = 0, secs = [], t0 = performance.now(), last = t0, report = '';
     (function tick() { frames++; requestAnimationFrame(tick); })();
     function stats() {
@@ -2545,13 +2558,13 @@ p,li,dd{text-wrap:pretty}
       var t = performance.now(); secs.push(Math.round(frames * 1000 / (t - last))); frames = 0; last = t; if (secs.length > 600) secs.shift();
       var gi = GL && GL.getInfo ? GL.getInfo() : null, st = stats();
       var rep = {
-        pagina: location.pathname, dopo_s: Math.round((t - t0) / 1000), fps: st, webgl: gi ? { quality: Math.round(gi.quality * 100) / 100, render: gi.FW + 'x' + gi.FH, lite: gi.lite, spento: gi.bailed || null, ms_medio: Math.round(gi.ema * 10) / 10 } : 'spento',
-        scheda: gpu, schermo: innerWidth + 'x' + innerHeight, dpr: window.devicePixelRatio, core: navigator.hardwareConcurrency || null, ram_gb: navigator.deviceMemory || null,
+        pagina: location.pathname, dopo_s: Math.round((t - t0) / 1000), fps: st, webgl: gi ? { quality: Math.round(gi.quality * 100) / 100, render: gi.FW + 'x' + gi.FH, lite: gi.lite, spento: gi.bailed || null, ms_medio: Math.round(gi.ema * 10) / 10 } : (glWhy ? 'spento (' + glWhy + ')' : 'spento'),
+        scheda: gpu, verdetto_gl: glWhy || (GL ? 'ok' : 'spento'), schermo: innerWidth + 'x' + innerHeight, dpr: window.devicePixelRatio, core: navigator.hardwareConcurrency || null, ram_gb: navigator.deviceMemory || null,
         livello: fine ? 'alto' : (lowTier ? 'basso' : 'medio'), effetti_ridotti: !!reduced, ua: navigator.userAgent
       };
       report = JSON.stringify(rep, null, 1);
       pre.textContent = 'FPS ' + st.now + '  (media 10 s ' + st.avg10 + ' | min ' + st.min + ' | p5 ' + st.p5 + ')\n' +
-        (gi ? 'WebGL ' + rep.webgl.render + '  qualita ' + rep.webgl.quality + (gi.lite ? '  LITE' : '') + (gi.bailed ? '  SPENTO:' + gi.bailed : '') + '  ' + rep.webgl.ms_medio + ' ms\n' : 'WebGL spento\n') +
+        (gi ? 'WebGL ' + rep.webgl.render + '  qualita ' + rep.webgl.quality + (gi.lite ? '  LITE' : '') + (gi.bailed ? '  SPENTO:' + gi.bailed : '') + '  ' + rep.webgl.ms_medio + ' ms\n' : 'WebGL spento' + (glWhy ? ' (' + glWhy + ')' : '') + '\n') +
         'Livello ' + rep.livello + '  DPR ' + rep.dpr + '  ' + rep.schermo + '\n' + String(gpu).slice(0, 70);
     }, 1000);
     btn.addEventListener('click', function () {
@@ -2560,12 +2573,34 @@ p,li,dd{text-wrap:pretty}
       function fb() { var ta = document.createElement('textarea'); ta.value = report; ta.style.cssText = 'position:fixed;left:0;top:0;opacity:0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { } ta.remove(); }
     });
   }
+  /* ======================================================== VERDETTO WEBGL (telefoni deboli)
+     Sui telefoni Android il motore delle catene puo' non reggere (scheda grafica troppo lenta): invece di far scattare la pagina e
+     spegnerlo dopo alcuni secondi, si riconosce la scheda prima di avviare e, se serve, si parte direttamente con la versione statica.
+     Se le catene partono ma vanno a scatti, il motore si ferma da solo (2-3 s) e l'esito viene ricordato per 14 giorni su quel telefono.
+     ?chains=on forza le catene (e cancella la memoria), ?chains=off le spegne. */
+  var GLKEY = 'bt.gl.fail', glProbe = '', glWhy = '';
+  var WEAK_GPU = /Mali-?(4\d\d|T\d+|G31|G51|G52)\b|Adreno[^0-9]{0,8}([2-4]\d\d|50\d|51\d)\b|PowerVR|VideoCore|Vivante|SwiftShader|llvmpipe|Software/i;
+  function glVerdict() {
+    if (/[?&]chains=on\b/.test(location.search)) { try { localStorage.removeItem(GLKEY); } catch (e) { } glWhy = 'forzato'; return true; }
+    if (!lowTier) return true;
+    var v = store.get(GLKEY);
+    if (v) { var t = parseInt(v, 10); if (t && Date.now() - t < 14 * 864e5) { glWhy = 'ricordato'; return false; } }
+    try {
+      var c = document.createElement('canvas'), g = c.getContext('webgl') || c.getContext('experimental-webgl'), x = g && g.getExtension('WEBGL_debug_renderer_info');
+      if (x) glProbe = String(g.getParameter(x.UNMASKED_RENDERER_WEBGL) || '');
+      var lc = g && g.getExtension('WEBGL_lose_context'); if (lc) lc.loseContext();
+    } catch (e) { }
+    if (glProbe && WEAK_GPU.test(glProbe)) { glWhy = 'scheda'; return false; }
+    return true;
+  }
+
   function startGL() {
     var canvas = $('#gl');
+    if (!glVerdict()) { root.classList.add('no-gl'); if (/[?&]debug\b/.test(location.search)) debugHUD(); return; }
     if (CONFIG.chains === false || /[?&]chains=off\b/.test(location.search)) { root.classList.add('no-gl'); return; }
     try {
       GL = window.ButcheryGL && ButcheryGL.create(canvas, {
-        quality: fine ? 1 : (lowTier ? 0.6 : 0.75), pixelBudget: fine ? 2.0e6 : (lowTier ? 0.9e6 : 1.4e6), noMSAA: lowTier, govStart: lowTier ? 36 : 75, autoTorch: !fine, hookStyle: (innerWidth < 640 ? 'forgiato' : CONFIG.hookStyle), getRects: getRects, getHangs: getHangs, heroLayout: heroLayout,
+        quality: fine ? 1 : (lowTier ? 0.6 : 0.75), pixelBudget: fine ? 2.0e6 : (lowTier ? 0.9e6 : 1.4e6), noMSAA: lowTier, fastBail: lowTier, govStart: lowTier ? 36 : 75, autoTorch: !fine, hookStyle: (innerWidth < 640 ? 'forgiato' : CONFIG.hookStyle), getRects: getRects, getHangs: getHangs, heroLayout: heroLayout,
         fogAmount: function (sy) { return 1 - 0.45 * clamp(sy / (innerHeight * 0.9), 0, 1); },
         farFade: function () {
           var h = $('#hero'), tgt = 1;
@@ -2577,7 +2612,7 @@ p,li,dd{text-wrap:pretty}
         // il tremolio luminoso tocca solo il logo (prima cambiava una variabile su <html> a ogni frame: ricalcolo stile di tutta la pagina)
         onFlick: (function () { var lw = document.querySelector('.logo-wrap'), last = ''; return function (f) { if (!lw) return; var v = (0.9 + 0.1 * f).toFixed(2); if (v !== last) { last = v; lw.style.opacity = v; } }; })(),
         beforeFrame: function (t) { if (preFrame) { var f = preFrame; preFrame = null; f(t); } },
-        onError: function () { root.classList.add('no-gl'); flushPre(); }
+        onError: function (er) { root.classList.add('no-gl'); if (lowTier && er && /^perf:/.test(er.message || '')) { glWhy = 'rallentato'; store.set(GLKEY, String(Date.now())); } flushPre(); }
       });
     } catch (e) { console.error(e); GL = null; }
     if (!GL) { root.classList.add('no-gl'); return; }
